@@ -56,6 +56,16 @@ jobs:
           dart tool/check_favorites.dart
           dart tool/check_drive.dart
           flutter test --no-pub --timeout 60s
+      - name: Install NASM 2.16.03 for AOM
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip -o nasm.zip
+          echo '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm.zip' | shasum -a 256 -c -
+          unzip -q nasm.zip
+          chmod +x nasm-2.16.03/nasm
+          ./nasm-2.16.03/nasm --version
+          echo "$RUNNER_TEMP/nasm-2.16.03" >> "$GITHUB_PATH"
       - name: Build native libraries
         run: |
           set -euo pipefail
