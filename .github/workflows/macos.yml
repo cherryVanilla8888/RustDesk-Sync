@@ -89,7 +89,7 @@ jobs:
           codesign --force --sign - "$app/Contents/MacOS/service"
           codesign --force --sign - --entitlements flutter/macos/Runner/Release.entitlements "$app"
           codesign --verify --deep --strict "$app"
-          lipo -verify_arch arm64 "$app/Contents/MacOS/RustDesk"
+          lipo "$app/Contents/MacOS/RustDesk" -verify_arch arm64
           ditto -c -k --keepParent "$app" RustDesk-Sync-arm64.zip
           shasum -a 256 RustDesk-Sync-arm64.zip > SHA256SUMS
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
