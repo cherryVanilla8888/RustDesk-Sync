@@ -1,0 +1,93 @@
+name: RustDesk Sync macOS ARM64
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-arm64-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.3'
+      FLUTTER_XCODE_ARCHS: arm64
+      FLUTTER_XCODE_ONLY_ACTIVE_ARCH: 'YES'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_BUILD_JOBS: '3'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      COCOAPODS_DISABLE_STATS: 'true'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      VCPKG_ROOT: ${{ github.workspace }}/.vcpkg-build
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.44.9'
+          cache: false
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.81.0'
+      - name: Prepare Flutter and pinned native bridge
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          brew install gnu-sed
+          command -v pkg-config || brew install pkgconf
+          export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
+          bash .github/patches/apply_flutter_3.44_source_patches.sh
+          sed -i "s/platform :osx, '.*'/platform :osx, '12.3'/" flutter/macos/Podfile
+          sed -i 's/MACOSX_DEPLOYMENT_TARGET = [0-9.]*;/MACOSX_DEPLOYMENT_TARGET = 12.3;/g; s/PRODUCT_BUNDLE_IDENTIFIER = com.carriez.rustdesk;/PRODUCT_BUNDLE_IDENTIFIER = local.rustdesksync.preview;/g' flutter/macos/Runner.xcodeproj/project.pbxproj
+          sed -i 's/osx_minimum_system_version = "[0-9.]*"/osx_minimum_system_version = "12.3"/' Cargo.toml
+          echo 'b09855fa6a0043018d28f6238d57b1df042511d85606e9517495eed32916a928  .github/bridge-3.44.zip' | shasum -a 256 -c -
+          unzip -qo .github/bridge-3.44.zip
+          flutter config --no-enable-swift-package-manager
+          cd flutter
+          flutter pub get --enforce-lockfile
+          dart tool/check_favorites.dart
+          dart tool/check_drive.dart
+          flutter test --no-pub --timeout 60s
+      - name: Build native libraries
+        run: |
+          set -euo pipefail
+          git init "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" fetch --depth 1 https://github.com/microsoft/vcpkg.git 9e593bb18ea69cc5095e012465dcd675a822ed0d
+          git -C "$VCPKG_ROOT" checkout --detach FETCH_HEAD
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          "$VCPKG_ROOT/vcpkg" install --triplet arm64-osx --x-install-root="$VCPKG_ROOT/installed" --clean-after-build
+      - name: Compile Rust and Flutter
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --lib --bin service --features flutter,hwcodec,unix-file-copy-paste,screencapturekit
+          cp target/release/liblibrustdesk.dylib target/release/librustdesk.dylib
+          cd flutter
+          flutter build macos --release --no-pub
+      - name: Ad hoc sign and verify the preview
+        run: |
+          set -euo pipefail
+          app=flutter/build/macos/Build/Products/Release/RustDesk.app
+          cp target/release/service "$app/Contents/MacOS/"
+          codesign --force --sign - "$app/Contents/MacOS/service"
+          codesign --force --sign - --entitlements flutter/macos/Runner/Release.entitlements "$app"
+          codesign --verify --deep --strict "$app"
+          lipo -verify_arch arm64 "$app/Contents/MacOS/RustDesk"
+          ditto -c -k --keepParent "$app" RustDesk-Sync-arm64.zip
+          shasum -a 256 RustDesk-Sync-arm64.zip > SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: RustDesk-Sync-macOS-arm64
+          path: |
+            RustDesk-Sync-arm64.zip
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
